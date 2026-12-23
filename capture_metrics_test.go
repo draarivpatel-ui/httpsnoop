@@ -1,6 +1,7 @@
 package httpsnoop
 
 import (
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -60,6 +62,23 @@ func TestCaptureMetrics(t *testing.T) {
 			}),
 			WantWritten: 17,
 			WantCode:    http.StatusOK,
+		},
+		{
+			Name: "header after empty reader",
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.(io.ReaderFrom).ReadFrom(strings.NewReader(""))
+				w.WriteHeader(http.StatusCreated)
+			}),
+			WantCode: http.StatusCreated,
+		},
+		{
+			Name: "error before first byte from reader",
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := io.Copy(w, iotest.ErrReader(errors.New("upstream failed"))); err != nil {
+					http.Error(w, err.Error(), http.StatusBadGateway)
+				}
+			}),
+			WantCode: http.StatusBadGateway,
 		},
 		{
 			Name: "string writer",
@@ -133,18 +152,4 @@ func errContains(err error, s string) bool {
 		errS = err.Error()
 	}
 	return strings.Contains(errS, s)
-}
-
-func TestCaptureMetricsZeroByteReadFromDoesNotWriteHeader(t *testing.T) {
-	m := CaptureMetrics(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, err := w.(io.ReaderFrom).ReadFrom(strings.NewReader(""))
-		if err != nil {
-			t.Errorf("ReadFrom returned error: %v", err)
-		}
-		w.WriteHeader(http.StatusCreated)
-	}), httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
-
-	if m.Code != http.StatusCreated {
-		t.Fatalf("Code = %d, want %d", m.Code, http.StatusCreated)
-	}
 }
